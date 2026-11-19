@@ -1,0 +1,8 @@
+robosuite==1.5.2
+mujoco>=3.2
+numpy
+scipy
+pandas
+matplotlib
+opencv-python
+pytest

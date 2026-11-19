@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.omc/
+# rendered clips are large and fully reproducible from stimuli/plan.json
+stimuli/*/
+stimuli/stimuli.csv
+results/
