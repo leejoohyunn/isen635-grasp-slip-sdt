@@ -9,6 +9,10 @@ in every serial position and every set is paired with every condition once.
 Each trial: fixation (0.5 s) -> clip plays once -> response screen.
 Keys:  S = slip   N = no slip   (Esc = quit; progress so far is already saved)
 
+Each block uses a balanced subset of its set (default 60 of 100 trials: 30 slip spread
+evenly over the magnitude bins, 15 no-loosening + 15 sham). The subset is fixed per
+set (slipsim/design.py), so all participants see the same trials for a given set.
+
 Usage:
     python scripts/run_experiment.py --participant 1 --stim stimuli
     python scripts/run_experiment.py --participant 3 --stim stimuli --self   # experimenter's own (non-blind) data
@@ -25,6 +29,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from slipsim.design import select_trials  # noqa: E402
 
 CONDITIONS = ("default", "wrist", "overlay")
 CONDITION_TEXT = {
@@ -137,7 +144,9 @@ def main():
     ap.add_argument("--self", dest="is_self", action="store_true", help="flag experimenter's own (non-blind) data")
     ap.add_argument("--fps", type=float, default=20.0)
     ap.add_argument("--no-practice", action="store_true")
-    ap.add_argument("--max-trials", type=int, default=0, help="limit trials per block (for a dry run)")
+    ap.add_argument("--per-block", type=int, default=60,
+                    help="balanced trials per block (half slip / half no-slip); 0 = whole set")
+    ap.add_argument("--max-trials", type=int, default=0, help="further truncate each block (dry run only)")
     args = ap.parse_args()
 
     by = load_stimuli(args.stim)
@@ -177,7 +186,9 @@ def main():
                     run_block(pt, args.stim, args.fps, None, None, {}, feedback=True)
 
             for b, cond in enumerate(cond_order):
-                trials = list(by[(set_for[cond], cond)])
+                pool = by[(set_for[cond], cond)]
+                keep = set(select_trials(pool, args.per_block))
+                trials = [t for t in pool if t["trial_id"] in keep]
                 rng.shuffle(trials)
                 if args.max_trials:
                     trials = trials[: args.max_trials]

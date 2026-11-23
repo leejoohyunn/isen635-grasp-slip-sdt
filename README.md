@@ -65,7 +65,11 @@ one identical physics rollout.
 
 ## Design / counterbalancing
 
-Within-subjects. `run_experiment.py` uses a 3×3 Latin square on the participant
+Within-subjects, 3 blocks of **60 trials** (about 25 min per participant). Each block
+uses a fixed balanced subset of its 100-trial set (`slipsim/design.py`): 30 slip trials
+spread over the magnitude bins (8/8/7/7) and 30 no-slip trials (15 no-loosening +
+15 sham). The subset is the same for every participant and view; `--per-block 0` uses
+all 100 trials. `run_experiment.py` uses a 3×3 Latin square on the participant
 number for **condition order**, and an orthogonal rotation for **which stimulus set
 is shown in which condition**. Across 3 participants, every set meets every
 condition once and every block position once, and no participant sees the same
@@ -92,6 +96,7 @@ thresholds), and plots.
 slipsim/rollout.py     scripted rollout, slip injection, ground truth, rendering
 slipsim/overlay.py     contact-marker overlay (projected MuJoCo contacts)
 slipsim/sdt.py         d', c, beta, bootstrap CIs
+slipsim/design.py      balanced 60-trial subset per set
 scripts/generate_stimuli.py
 scripts/run_experiment.py
 scripts/analyze.py
