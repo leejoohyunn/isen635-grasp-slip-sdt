@@ -37,7 +37,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from slipsim.overlay import draw_overlay  # noqa: E402
-from slipsim.rollout import FPS, TrialParams, make_env, run_trial  # noqa: E402
+from slipsim.rollout import FPS, TrialParams, cube_half_size, make_env, run_trial  # noqa: E402
 
 CONDITIONS = ("default", "wrist", "overlay")
 NOISE_MAX_MM = 0.6
@@ -129,17 +129,21 @@ def main():
     log = lambda *a, **k: print(*a, **k, flush=True)  # noqa: E731
     args.out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(args.seed)
-    env = make_env()
 
+    # The cube size is drawn when the env is built, so it is stored in the plan ("_meta")
+    # and reused; every later env is then built with exactly the same cube.
     plan_path = args.out / "plan.json"
     if plan_path.exists():
         plan = json.loads(plan_path.read_text())
-        log(f"loaded existing plan from {plan_path}")
+        meta = plan.get("_meta", {})
+        env = make_env(cube_size=meta.get("cube_half_size_m"), seed=args.seed)
+        log(f"loaded existing plan from {plan_path} (cube half-size {meta.get('cube_half_size_m')})")
     else:
+        env = make_env(seed=args.seed)
         sets = [chr(ord("A") + i) for i in range(args.sets)]
         if args.practice:
             sets.append("practice")
-        plan = {}
+        plan = {"_meta": {"cube_half_size_m": cube_half_size(env)}}
         for i, name in enumerate(sets):
             n = args.practice if name == "practice" else args.per_set
             log(f"sampling set {name} ({n} trials)")
@@ -154,9 +158,10 @@ def main():
 
     rows = []
     t0 = time.time()
-    total = sum(len(v) for v in plan.values())
+    sets_only = {k: v for k, v in plan.items() if not k.startswith("_")}
+    total = sum(len(v) for v in sets_only.values())
     done = 0
-    for set_name, trials in plan.items():
+    for set_name, trials in sets_only.items():
         d = args.out / set_name
         d.mkdir(exist_ok=True)
         for t in trials:

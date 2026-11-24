@@ -80,22 +80,48 @@ class TrialResult:
         return d
 
 
-def make_env():
-    env = suite.make(
-        "Lift",
-        robots="Panda",
-        has_renderer=False,
-        has_offscreen_renderer=True,
-        use_camera_obs=False,
-        control_freq=CONTROL_HZ,
-        horizon=100000,
-        ignore_done=True,
-        hard_reset=False,  # keep the same placement_initializer so we can seed it
-    )
+def make_env(cube_size=None, seed: int = 0):
+    """Build the Lift env.
+
+    robosuite's Lift draws the cube half-size uniformly from [0.020, 0.022] m when the
+    model is built, using the env's RNG. Without a fixed size every new env gets a
+    different cube, so rollouts are only reproducible within one env instance. Pass
+    ``cube_size`` (3 half-sizes in m, e.g. the value stored in stimuli/plan.json) to
+    build the exact cube; otherwise the size is drawn from ``seed`` (deterministic).
+    """
+    from robosuite.environments.manipulation import lift as lift_mod
+
+    orig_box = lift_mod.BoxObject
+    if cube_size is not None:
+        def fixed_box(*args, **kwargs):
+            kwargs["size_min"] = kwargs["size_max"] = [float(v) for v in cube_size]
+            return orig_box(*args, **kwargs)
+        lift_mod.BoxObject = fixed_box
+    try:
+        env = suite.make(
+            "Lift",
+            robots="Panda",
+            has_renderer=False,
+            has_offscreen_renderer=True,
+            use_camera_obs=False,
+            control_freq=CONTROL_HZ,
+            horizon=100000,
+            ignore_done=True,
+            hard_reset=False,  # keep the same placement_initializer so we can seed it
+            seed=seed,
+        )
+    finally:
+        lift_mod.BoxObject = orig_box
     gripper = env.robots[0].gripper["right"]
     # direct position target instead of the stock incremental +-0.2 per step
     gripper.format_action = lambda a: np.array([-1.0, 1.0]) * float(np.clip(a[0], -1, 1))
     return env
+
+
+def cube_half_size(env) -> list[float]:
+    """Half-sizes (m) of the cube actually built in this env."""
+    gid = env.sim.model.geom_name2id(env.cube.contact_geoms[0])
+    return [float(v) for v in env.sim.model.geom_size[gid]]
 
 
 class _Runner:

@@ -74,7 +74,77 @@ def by_magnitude(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([fa, hr], ignore_index=True)
 
 
-def plots(pp: pd.DataFrame, mag: pd.DataFrame, out: Path):
+def info_transmitted(label, response) -> dict:
+    """Information theory for the 2x2 stimulus-response matrix (bits per judgment).
+
+    H_S: stimulus information, H_R: response information, H_T: information transmitted
+    (H_S + H_R - H_SR), H_loss: information lost (H_S - H_T).
+    """
+    ct = pd.crosstab(pd.Series(label, name="s"), pd.Series(response, name="r")).reindex(
+        index=[0, 1], columns=[0, 1], fill_value=0).values / len(label)
+
+    def H(p):
+        p = p[p > 0]
+        return float(-(p * np.log2(p)).sum())
+
+    h_s, h_r, h_sr = H(ct.sum(1)), H(ct.sum(0)), H(ct.ravel())
+    h_t = h_s + h_r - h_sr
+    return dict(H_S=h_s, H_R=h_r, H_T=h_t, H_loss=h_s - h_t)
+
+
+def fit_psychometric(slip_mm, response, fa_rate) -> dict:
+    """Fit P(yes | slip) = F + (1 - F) * Phi(b * (log2(mm) - a)) by maximum likelihood.
+
+    Cumulative-normal (probit) psychometric function on log slip size, the usual form for
+    the method of constant stimuli. F (false alarm rate) is the guessing floor. Returns the
+    slip size at 50% and 75% of the guessing-corrected function, i.e. where Phi reaches
+    0.5 / 0.75 (75% threshold = 2 ** (a + z(0.75) / b)).
+    """
+    from scipy.optimize import minimize
+    from scipy.stats import norm
+
+    x, y = np.log2(np.asarray(slip_mm, float)), np.asarray(response, float)
+
+    def nll(p):
+        a, b = p
+        P = np.clip(fa_rate + (1 - fa_rate) * norm.cdf((x - a) * b), 1e-9, 1 - 1e-9)
+        return -(y * np.log(P) + (1 - y) * np.log(1 - P)).sum()
+
+    r = minimize(nll, [1.0, 2.0], method="Nelder-Mead", options=dict(xatol=1e-8, fatol=1e-10, maxiter=20000))
+    a, b = r.x
+    return dict(fit_a_log2mm=a, fit_b=b, thresh50_mm=2 ** a, thresh75_mm=2 ** (a + norm.ppf(0.75) / b))
+
+
+def pooled_by_condition(df: pd.DataFrame) -> pd.DataFrame:
+    """Pooled SDT, information transmitted, psychometric thresholds and FA by no-slip type."""
+    rows = []
+    for cond in CONDITIONS:
+        g = df[df.condition == cond]
+        m = from_responses(g.label, g.response)
+        sig, noi = g[g.label == 1], g[g.label == 0]
+        fa = noi.response.mean()
+        rows.append(dict(
+            condition=cond, n=len(g),
+            hit_rate_raw=sig.response.mean(), fa_rate_raw=fa,
+            accuracy=(g.response == g.label).mean(),
+            d_prime=m.d_prime, c=m.c, beta=m.beta,
+            fa_no_loosening=noi[noi.kind == "none"].response.mean(),
+            fa_sham=noi[noi.kind == "sham"].response.mean(),
+            **info_transmitted(g.label.values, g.response.values),
+            **fit_psychometric(sig.slip_end_mm, sig.response, fa),
+        ))
+    return pd.DataFrame(rows)
+
+
+def by_block(df: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for b, g in df.groupby("block"):
+        m = from_responses(g.label, g.response)
+        rows.append(dict(block=b, n=len(g), accuracy=(g.response == g.label).mean(), d_prime=m.d_prime))
+    return pd.DataFrame(rows)
+
+
+def plots(pp: pd.DataFrame, mag: pd.DataFrame, pooled: pd.DataFrame, out: Path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -98,16 +168,31 @@ def plots(pp: pd.DataFrame, mag: pd.DataFrame, out: Path):
     fig.tight_layout()
     fig.savefig(out / "sdt.png", dpi=150)
 
-    fig, ax = plt.subplots(figsize=(5, 3.8))
+    from scipy.stats import norm
+
+    colors = {"default": "#B8334A", "wrist": "#2A6FC4", "overlay": "#E8892A"}
+    fig, ax = plt.subplots(figsize=(5.4, 3.8))
+    xs = np.geomspace(0.8, 16, 200)
     for cond in CONDITIONS:
-        g = mag[mag.condition == cond].sort_values("mid_mm")
-        ax.plot(g.mid_mm.clip(lower=0.5), g.p_yes, "o-", label=cond)
+        g = mag[(mag.condition == cond) & (mag.bin != "noise")].sort_values("mid_mm")
+        f = mag[(mag.condition == cond) & (mag.bin == "noise")].p_yes.iloc[0]
+        fit = pooled.set_index("condition").loc[cond]
+        curve = f + (1 - f) * norm.cdf((np.log2(xs) - fit.fit_a_log2mm) * fit.fit_b)
+        ax.plot(xs, curve, color=colors[cond], lw=1.6, label=f"{cond} (75%: {fit.thresh75_mm:.1f} mm)")
+        ax.plot(g.mid_mm, g.p_yes, "o", color=colors[cond])
+        ax.plot([0.6], [f], "s", color=colors[cond], mfc="white")
+        t75 = fit.thresh75_mm
+        ax.plot([t75, t75], [0, f + 0.75 * (1 - f)], ls=":", color=colors[cond], lw=1)
+        ax.plot([t75], [f + 0.75 * (1 - f)], "D", color=colors[cond], ms=5)
+    ax.axhline(0.75, color="grey", ls="--", lw=0.8)
+    ax.text(15.5, 0.73, "P = 0.75", color="grey", fontsize=7, va="top", ha="right")
     ax.set_xscale("log")
-    ax.set_xlabel("slip magnitude (mm, log; leftmost point = no-slip trials)")
+    ax.set_xticks([0.6, 1, 2, 4, 8, 16], ["no slip", "1", "2", "4", "8", "16"])
+    ax.set_xlabel("slip size (mm, log scale)")
     ax.set_ylabel('P("slip")')
     ax.set_ylim(-0.02, 1.02)
     ax.grid(alpha=0.3)
-    ax.legend(frameon=False)
+    ax.legend(frameon=False, fontsize=8, loc="lower right")
     fig.tight_layout()
     fig.savefig(out / "psychometric.png", dpi=150)
 
@@ -124,9 +209,13 @@ def main():
     pp = per_participant(df)
     sm = summary(pp)
     mag = by_magnitude(df)
+    pooled = pooled_by_condition(df)
+    blocks = by_block(df)
     pp.to_csv(args.out / "sdt_by_participant.csv", index=False)
     sm.to_csv(args.out / "sdt_summary.csv", index=False)
     mag.to_csv(args.out / "hit_rate_by_magnitude.csv", index=False)
+    pooled.to_csv(args.out / "pooled_by_condition.csv", index=False)
+    blocks.to_csv(args.out / "by_block.csv", index=False)
 
     with pd.option_context("display.width", 140, "display.precision", 3):
         print(pp[["participant", "is_self", "condition", "n", "hit_rate", "fa_rate", "d_prime", "c", "beta"]]
@@ -134,8 +223,13 @@ def main():
         print()
         print(sm[["subset", "condition", "n_participants", "d_prime_mean", "d_prime_se", "beta_mean", "beta_se"]]
               .to_string(index=False))
+        print()
+        print(pooled[["condition", "hit_rate_raw", "fa_rate_raw", "d_prime", "c", "beta", "H_S", "H_T", "H_loss",
+                      "thresh50_mm", "thresh75_mm", "fa_no_loosening", "fa_sham"]].to_string(index=False))
+        print()
+        print(blocks.to_string(index=False))
     if not args.no_plots:
-        plots(pp, mag, args.out)
+        plots(pp, mag, pooled, args.out)
     print(f"\nwrote results to {args.out}/")
 
 

@@ -32,7 +32,12 @@ python scripts/run_experiment.py --participant 3 --stim stimuli --self   # exper
 #    dry run: add --max-trials 5 --no-practice
 
 # 3. Analysis -> results/
+#    SDT per participant (+bootstrap CIs), pooled d'/c/beta, information transmitted
+#    (H_S, H_T, H_loss), probit psychometric fits (50%/75% thresholds), FA by no-slip
+#    type, d' by block, figures sdt.png / psychometric.png
 python scripts/analyze.py --data data --out results
+#    overlay ring counts on the 90 no-slip clips shown + default-view px/mm (re-simulates, ~1 min)
+python scripts/overlay_stats.py --stim stimuli --out results
 
 # tests
 python -m pytest -q tests

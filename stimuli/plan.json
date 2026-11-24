@@ -1,4 +1,12 @@
 {
+ "_meta": {
+  "cube_half_size_m": [
+   0.021236654,
+   0.021157886,
+   0.021836325
+  ],
+  "cube_size_note": "The original generation run did not fix the cube size (robosuite draws it when the env is built). This value was estimated afterwards by matching the stored q_contact_mm and slip_end_mm; it reproduces them to within about 0.03 mm, not exactly. New plans store the exact size."
+ },
  "A": [
   {
    "trial_id": "A_000",
